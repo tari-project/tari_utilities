@@ -28,10 +28,10 @@
 /// back.
 #[macro_export]
 macro_rules! recover_lock {
-    ($e:expr) => {
+    ($e:expr $(,)?) => {
         match $e {
-            Ok(lock) => lock,
-            Err(poisoned) => {
+            ::core::result::Result::Ok(lock) => lock,
+            ::core::result::Result::Err(poisoned) => {
                 $crate::log::warn!(target: "tari_util", "Lock has been POISONED and will be silently recovered");
                 poisoned.into_inner()
             },
@@ -45,10 +45,10 @@ macro_rules! recover_lock {
 /// updated; this is NOT a rollback, so callers must not rely on the value being consistent after a poisoning panic.
 #[macro_export]
 macro_rules! acquire_lock {
-    ($e:expr, $m:ident) => {
+    ($e:expr, $m:ident $(,)?) => {
         $crate::recover_lock!($e.$m())
     };
-    ($e:expr) => {
+    ($e:expr $(,)?) => {
         $crate::acquire_lock!($e, lock)
     };
 }
@@ -56,7 +56,7 @@ macro_rules! acquire_lock {
 /// Acquire a write lock on a RwLock, silently recovering the lock if it is poisoned
 #[macro_export]
 macro_rules! acquire_write_lock {
-    ($e:expr) => {
+    ($e:expr $(,)?) => {
         $crate::acquire_lock!($e, write)
     };
 }
@@ -64,7 +64,7 @@ macro_rules! acquire_write_lock {
 /// Acquire a read lock on a RwLock, silently recovering the lock if it is poisoned
 #[macro_export]
 macro_rules! acquire_read_lock {
-    ($e:expr) => {
+    ($e:expr $(,)?) => {
         $crate::acquire_lock!($e, read)
     };
 }
@@ -97,5 +97,99 @@ mod test {
         assert_eq!(*acquire_read_lock!(rw), 1);
         *acquire_write_lock!(rw) = 2;
         assert_eq!(*acquire_read_lock!(rw), 2);
+    }
+
+    #[test]
+    fn poisoned_rwlock_recovers_with_shadowed_ok_err_and_trailing_commas() {
+        #[allow(non_snake_case, dead_code)]
+        fn Ok<T>(value: T) -> core::result::Result<T, ()> {
+            core::result::Result::Ok(value)
+        }
+        #[allow(non_snake_case, dead_code)]
+        fn Err<E>(err: E) -> core::result::Result<(), E> {
+            core::result::Result::Err(err)
+        }
+
+        let rw = RwLock::new(vec![10, 20]);
+        thread::scope(|s| {
+            let res = s
+                .spawn(|| {
+                    let mut guard = rw.write().unwrap();
+                    guard.push(30);
+                    panic!("poison rwlock");
+                })
+                .join();
+            assert!(res.is_err());
+        });
+        assert!(rw.is_poisoned());
+
+        assert_eq!(*acquire_read_lock!(rw,), vec![10, 20, 30]);
+        acquire_write_lock!(rw,).push(40);
+        assert_eq!(*acquire_lock!(rw, read,), vec![10, 20, 30, 40]);
+    }
+}
+
+#[cfg(test)]
+mod hygiene_tests {
+    struct PoisonedStub(u32);
+
+    impl PoisonedStub {
+        fn into_inner(self) -> u32 {
+            self.0
+        }
+    }
+
+    struct StubLock {
+        val: u32,
+        poisoned: bool,
+    }
+
+    impl StubLock {
+        fn lock(&self) -> core::result::Result<u32, PoisonedStub> {
+            if self.poisoned {
+                core::result::Result::Err(PoisonedStub(self.val))
+            } else {
+                core::result::Result::Ok(self.val)
+            }
+        }
+
+        fn read(&self) -> core::result::Result<u32, PoisonedStub> {
+            self.lock()
+        }
+
+        fn write(&self) -> core::result::Result<u32, PoisonedStub> {
+            self.lock()
+        }
+    }
+
+    #[test]
+    fn macros_resolve_result_variants_hygienically_and_accept_trailing_commas() {
+        #[allow(non_snake_case, dead_code)]
+        fn Ok<T>(value: T) -> core::result::Result<T, ()> {
+            core::result::Result::Ok(value)
+        }
+        #[allow(non_snake_case, dead_code)]
+        fn Err<E>(err: E) -> core::result::Result<(), E> {
+            core::result::Result::Err(err)
+        }
+
+        let clean = StubLock {
+            val: 7,
+            poisoned: false,
+        };
+        let poisoned = StubLock { val: 9, poisoned: true };
+
+        assert_eq!(recover_lock!(clean.lock()), 7);
+        assert_eq!(recover_lock!(clean.lock(),), 7);
+        assert_eq!(recover_lock!(poisoned.lock()), 9);
+        assert_eq!(recover_lock!(poisoned.lock(),), 9);
+        assert_eq!(acquire_lock!(clean), 7);
+        assert_eq!(acquire_lock!(clean,), 7);
+        assert_eq!(acquire_lock!(poisoned, lock), 9);
+        assert_eq!(acquire_lock!(poisoned, lock,), 9);
+        assert_eq!(acquire_read_lock!(clean), 7);
+        assert_eq!(acquire_read_lock!(clean,), 7);
+        assert_eq!(acquire_write_lock!(poisoned), 9);
+        assert_eq!(acquire_write_lock!(poisoned,), 9);
     }
 }

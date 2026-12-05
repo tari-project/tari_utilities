@@ -10,28 +10,38 @@
 # 5. genhtml
 # $ sudo apt install lcov
 
+set -euo pipefail
+
 RUSTFLAGS="-C instrument-coverage"
 RUSTUP_TOOLCHAIN=${RUSTUP_TOOLCHAIN:-stable}
 DEST=tari_utilities
 echo "Using ${RUSTUP_TOOLCHAIN} toolchain"
 LLVM_PROFILE_FILE="./cov_raw/${DEST}-%m.profraw"
 
+object_args=()
 get_binaries() {
-  files=$( RUSTFLAGS=$RUSTFLAGS cargo +${RUSTUP_TOOLCHAIN} test --tests --no-run --message-format=json \
-              | jq -r "select(.profile.test == true) | .filenames[]" \
-              | grep -v dSYM - \
-        );
-  files=("${files[@]/#/-object }")
+  local raw_files=()
+  mapfile -t raw_files < <(
+    RUSTFLAGS=$RUSTFLAGS cargo +${RUSTUP_TOOLCHAIN} test --all-features --tests --no-run --message-format=json \
+      | jq -r "select(.profile.test == true) | .filenames[]" \
+      | grep -v dSYM -
+  )
+  object_args=()
+  for bin in "${raw_files[@]}"; do
+    if [ -n "${bin}" ]; then
+      object_args+=(-object "${bin}")
+    fi
+  done
 }
 
 get_binaries
 
 echo "** Generating ..."
-echo ${files}
+echo "${object_args[*]}"
 # Remove old coverage files
 rm -fr cov_raw coverage_report default*.profraw
 
-RUSTFLAGS=$RUSTFLAGS LLVM_PROFILE_FILE=${LLVM_PROFILE_FILE} cargo +${RUSTUP_TOOLCHAIN} test --tests
+RUSTFLAGS=$RUSTFLAGS LLVM_PROFILE_FILE=${LLVM_PROFILE_FILE} cargo +${RUSTUP_TOOLCHAIN} test --all-features --tests
 
 cargo profdata -- \
   merge -sparse ./cov_raw/${DEST}-*.profraw -o ./cov_raw/${DEST}.profdata
@@ -47,7 +57,7 @@ cargo cov -- \
     --ignore-filename-regex="rustc" \
     --ignore-filename-regex="\.git" \
     --instr-profile=cov_raw/${DEST}.profdata \
-    $files \
+    "${object_args[@]}" \
     > cov_raw/${DEST}.lcov
 
 cargo cov -- \
@@ -60,7 +70,7 @@ cargo cov -- \
     --ignore-filename-regex="rustc" \
     --ignore-filename-regex="\.git" \
     --instr-profile=cov_raw/${DEST}.profdata \
-    $files \
+    "${object_args[@]}" \
     > cov_raw/${DEST}.txt
 
 if [ -z ${SKIP_HTML+x} ]; then
