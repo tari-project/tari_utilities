@@ -35,7 +35,7 @@ extern crate std;
 pub mod bit;
 pub mod byte_array;
 pub mod convert;
-#[cfg(feature = "std")]
+#[cfg(feature = "base58-monero")]
 pub mod encoding;
 #[cfg(feature = "std")]
 pub mod epoch_time;
@@ -44,7 +44,7 @@ pub mod hash;
 pub mod hex;
 pub mod hidden;
 pub mod locks;
-#[cfg(feature = "serde")]
+#[cfg(feature = "serialize")]
 pub mod message_format;
 pub mod password;
 pub mod safe_array;
@@ -60,3 +60,18 @@ pub use self::{
     hidden::Hidden,
     password::SafePassword,
 };
+
+#[cfg(all(test, feature = "base58-monero"))]
+mod feature_gate_tests {
+    use alloc::vec::Vec;
+
+    use crate::encoding::MBase58;
+
+    #[test]
+    fn base58_monero_encoding_roundtrips() {
+        let payload = [0u8, 1, 2, 255];
+        let encoded = payload.to_monero_base58();
+        let decoded = Vec::from_monero_base58(&encoded).unwrap();
+        assert_eq!(decoded, payload);
+    }
+}
