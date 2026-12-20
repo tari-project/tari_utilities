@@ -292,14 +292,18 @@ mod test {
     }
 
     #[test]
-    fn chrono_datetime_wire_compat() {
-        use chrono::{DateTime, TimeZone, Utc};
+    fn rfc3339_datetime_wire_compat() {
+        use time::{OffsetDateTime, macros::datetime};
+
+        #[derive(Debug, PartialEq, Eq, Deserialize, Serialize)]
+        #[serde(transparent)]
+        struct StoredTimestamp(#[serde(with = "time::serde::rfc3339")] OffsetDateTime);
 
         // Bytes produced by `bincode::serialize` (tari_utilities <= 0.10) for a stored DHT `OfflineTimestamp`
         let stored = b"\x14\x00\x00\x00\x00\x00\x00\x002024-01-02T03:04:05Z";
-        let expected = Utc.with_ymd_and_hms(2024, 1, 2, 3, 4, 5).unwrap();
+        let expected = StoredTimestamp(datetime!(2024-01-02 03:04:05 UTC));
         assert_eq!(bincode::serialize(&expected).unwrap(), stored.to_vec());
         assert_eq!(expected.to_binary().unwrap(), stored.to_vec());
-        assert_eq!(DateTime::<Utc>::from_binary(stored).unwrap(), expected);
+        assert_eq!(StoredTimestamp::from_binary(stored).unwrap(), expected);
     }
 }
